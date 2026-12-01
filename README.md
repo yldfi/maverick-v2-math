@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://www.npmjs.com/package/@yldfi/maverick-v2-math"><img src="https://badge.fury.io/js/@yldfi%2Fmaverick-v2-math.svg" alt="npm version"></a>
   <a href="https://opensource.org/licenses/MIT"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
-  <a href="https://socket.dev/npm/package/@yldfi/maverick-v2-math"><img src="https://badge.socket.dev/npm/package/@yldfi/maverick-v2-math/1.1.2" alt="Socket Badge"></a> <!-- x-release-please-version -->
+  <a href="https://socket.dev/npm/package/@yldfi/maverick-v2-math"><img src="https://badge.socket.dev/npm/package/@yldfi/maverick-v2-math/2.0.0" alt="Socket Badge"></a> <!-- x-release-please-version -->
 </p>
 
 ## Features

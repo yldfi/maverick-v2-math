@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0](https://github.com/yldfi/maverick-v2-math/compare/v1.1.2...v2.0.0) (2026-12-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* simulateSwapExactIn/simulateSwapExactOut take and return amounts in token units, converted with config.tokenAScale/tokenBScale (scale 1 for 18-decimal tokens). Callers that converted amounts themselves must stop, or results will be scaled twice. A tickLimit already behind the active tick now throws PoolCurrentTickBeyondSwapLimit, as the pool reverts, instead of returning an empty swap. tickDeltas are in the pool's 18-decimal units. Quotes, end prices and getMaxSwapExactIn results change to match the chain.
+
+### Bug Fixes
+
+* match the Maverick V2 pool exactly (swap math, token decimals, tick walk) ([#40](https://github.com/yldfi/maverick-v2-math/issues/40)) ([104b64a](https://github.com/yldfi/maverick-v2-math/commit/104b64a86d12328599a379b72bad00f9ba3f0b73))
+
 ## [1.1.2](https://github.com/yldfi/maverick-v2-math/compare/v1.1.1...v1.1.2) (2026-12-01)
 
 
