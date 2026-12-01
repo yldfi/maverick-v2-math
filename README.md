@@ -23,7 +23,7 @@
 - **Zero runtime dependencies** — Pure TypeScript with native `BigInt`
 - **Browser compatible** — Works in Node.js and browsers (ES2020+)
 - **Optional RPC utilities** — Fetch pool state, bins, and ticks via JSON-RPC with no extra deps
-- **Verified against mainnet** — Off-chain quotes match the Maverick V2 Quoter within ±1 wei
+- **Verified against mainnet** — Multi-tick simulations match the Maverick V2 Quoter exactly on every mainnet pool tested
 
 ## Installation
 
@@ -68,7 +68,7 @@ console.log(quote.amountOut.toString());
 ### Multi-tick swap simulation
 
 ```typescript
-import { simulateSwapExactIn, type PoolSnapshot, type PoolConfig } from '@yldfi/maverick-v2-math';
+import { simulateSwapExactIn, ONE, type PoolSnapshot, type PoolConfig } from '@yldfi/maverick-v2-math';
 
 const pool: PoolSnapshot = {
   poolSqrtPrice: 0x15a5401b3d0cdf02n,
@@ -88,8 +88,11 @@ const config: PoolConfig = {
   kinds: 2,                      // Left bins
 };
 
-const getTick = (t: number) => tickState[t] ?? null;
+// Tick reserves keyed by tick index, e.g. from fetchTick in the RPC helpers.
+const getTick = (t: number) => tickStates.get(t) ?? null;
 
+// Amounts are in token units (6 decimals for USDC, 18 for most tokens);
+// tokenAScale/tokenBScale convert them to the pool's internal 18-decimal scale.
 const result = simulateSwapExactIn(pool, config, getTick, 10n * ONE, true);
 console.log(result.amountIn, result.amountOut, result.endTick);
 ```
@@ -134,7 +137,7 @@ console.log(state.snapshot.poolSqrtPrice, state.snapshot.activeTick, state.confi
 | `computeSwapExactIn(sqrtPrice, tickData, amountIn, tokenAIn, fee, protocolFeeD3, sqrtLower, sqrtUpper)` | Exact-in swap for a single bin |
 | `computeSwapExactOut(sqrtPrice, tickData, amountOut, tokenAIn, fee, protocolFeeD3, sqrtLower, sqrtUpper)` | Exact-out swap for a single bin |
 | `TickMode` | `TOKEN_A = 0`, `TOKEN_B = 1`, `BOTH = 2` |
-| `feeForTickMode(mode, tokenAIn, feeA, feeB)` | Returns the correct fee for the tick mode |
+| `feeForTickMode(mode, tokenAIn, feeA, feeB)` | Fee for the swap direction (`feeA` for A in, `feeB` for B in); the pool's fee does not depend on `mode` |
 
 ### Pool Lens
 
@@ -152,8 +155,8 @@ console.log(state.snapshot.poolSqrtPrice, state.snapshot.activeTick, state.confi
 
 | Function | Description |
 |----------|-------------|
-| `simulateSwapExactIn(pool, config, getTick, amountIn, tokenAIn, tickLimit?)` | Walk ticks from current price until input is consumed |
-| `simulateSwapExactOut(pool, config, getTick, amountOut, tokenAIn, tickLimit?)` | Walk ticks until requested output is obtained |
+| `simulateSwapExactIn(pool, config, getTick, amountIn, tokenAIn, tickLimit?)` | Walk ticks from the active tick until the input is used. Amounts in token units, at most 2^128 − 1 (the Quoter's `uint128`); throws if `tickLimit` is behind the active tick, as the pool does |
+| `simulateSwapExactOut(pool, config, getTick, amountOut, tokenAIn, tickLimit?)` | Walk ticks until the requested output is filled. Amounts in token units |
 
 ### Tick Math
 
@@ -195,12 +198,14 @@ const offChain = getSwapQuote(tickInfo.sqrtPrice, tickInfo, dx, true, false, con
 
 ## Tick Mode Reference
 
-| Bin Kind | Direction | TickMode | Fee Flip |
-|----------|-----------|----------|----------|
-| `0` Static | None | `TOKEN_A` | No |
-| `1` Right | B→A (price up) | `TOKEN_B` | Yes |
-| `2` Left | A→B (price down) | `TOKEN_A` | No |
-| `3` Both | Both | `BOTH` | No |
+`TickMode` is informational. The pool charges `fee(tokenAIn)` whatever the bin kinds in a tick.
+
+| Bin Kind | Direction | TickMode |
+|----------|-----------|----------|
+| `0` Static | None | `TOKEN_A` |
+| `1` Right | B→A (price up) | `TOKEN_B` |
+| `2` Left | A→B (price down) | `TOKEN_A` |
+| `3` Both | Both | `BOTH` |
 
 ## References
 

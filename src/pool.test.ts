@@ -1,23 +1,30 @@
 import { describe, it, expect } from 'vitest';
 import { ONE } from './constants.js';
-import { tickSqrtPrice, tickSqrtPrices, getTickL } from './tickMath.js';
-import { clip } from './math.js';
+import { tickSqrtPrice, tickSqrtPrices, getTickSqrtPriceAndL } from './tickMath.js';
+import { computeSwapExactIn } from './swapMath.js';
 import { simulateSwapExactIn, simulateSwapExactOut } from './pool.js';
 import type { PoolSnapshot } from './pool.js';
 import type { PoolConfig, TickState } from './types.js';
 import type { TickFetcher } from './pool.js';
 
+// Smallest exact-in amount that drains the tick, plus `extra`.
 function drainAmount(
   reserveA: bigint, reserveB: bigint,
   sqrtLower: bigint, sqrtUpper: bigint,
-  poolSqrtPrice: bigint, fee: bigint, tokenAIn: boolean, extra: bigint,
+  _poolSqrtPrice: bigint, fee: bigint, tokenAIn: boolean, extra: bigint,
 ): bigint {
-  const L = getTickL(reserveA, reserveB, sqrtLower, sqrtUpper);
-  const binAmountIn = tokenAIn
-    ? (L * (sqrtUpper - poolSqrtPrice)) / ONE
-    : clip((L * (ONE * ONE / sqrtLower)) / ONE - (L * (ONE * ONE / poolSqrtPrice)) / ONE, 0n);
-  const feeBasis = (binAmountIn * fee + (ONE - fee) - 1n) / (ONE - fee);
-  return binAmountIn + feeBasis + extra;
+  const { sqrtPrice, liquidity } = getTickSqrtPriceAndL(reserveA, reserveB, sqrtLower, sqrtUpper);
+  const tickData = { currentReserveA: reserveA, currentReserveB: reserveB, currentLiquidity: liquidity };
+  const r = computeSwapExactIn(sqrtPrice, tickData, 10n ** 40n, tokenAIn, fee, 0n, sqrtLower, sqrtUpper);
+  return r.deltaInErc + extra;
+}
+
+// Maverick tick reserves at a price: A = L * (p - lower), B = L * (1/p - 1/upper).
+function reservesAt(liquidity: bigint, sqrtLower: bigint, sqrtUpper: bigint, sqrtPrice: bigint) {
+  return {
+    reserveA: (liquidity * (sqrtPrice - sqrtLower)) / ONE,
+    reserveB: (liquidity * ((ONE * ONE) / sqrtPrice - (ONE * ONE) / sqrtUpper)) / ONE,
+  };
 }
 
 function makeTickData(
@@ -28,11 +35,9 @@ function makeTickData(
   reserveBBump: bigint = 0n,
 ): TickState {
   const { sqrtLowerPrice, sqrtUpperPrice } = tickSqrtPrices(tickSpacing, tick);
-  const deltaP = sqrtUpperPrice - poolSqrtPrice > 0n ? sqrtUpperPrice - poolSqrtPrice : 0n;
-  const deltaPLower = poolSqrtPrice - sqrtLowerPrice > 0n ? poolSqrtPrice - sqrtLowerPrice : 0n;
-  const reserveA = (liquidity * deltaP) / ONE;
-  const reserveB = (liquidity * deltaPLower) / ONE + reserveBBump;
-  return { reserveA, reserveB, totalSupply: liquidity, binIdsByTick: [] };
+  const price = poolSqrtPrice < sqrtLowerPrice ? sqrtLowerPrice : poolSqrtPrice > sqrtUpperPrice ? sqrtUpperPrice : poolSqrtPrice;
+  const { reserveA, reserveB } = reservesAt(liquidity, sqrtLowerPrice, sqrtUpperPrice, price);
+  return { reserveA, reserveB: reserveB + reserveBBump, totalSupply: liquidity, binIdsByTick: [] };
 }
 
 describe('simulateSwapExactIn', () => {
@@ -46,10 +51,8 @@ describe('simulateSwapExactIn', () => {
   const L1 = 8000n * ONE;
   const fee = BigInt('3000000000000000');
 
-  const reserveA0 = (L0 * (sqrt0Upper - poolSqrtPrice)) / ONE;
-  const reserveB0 = (L0 * (poolSqrtPrice - sqrt0Lower)) / ONE;
-  const reserveA1 = (L1 * (sqrt1Upper - sqrt1Lower)) / ONE;
-  const reserveB1 = 1n;
+  const { reserveA: reserveA0, reserveB: reserveB0 } = reservesAt(L0, sqrt0Lower, sqrt0Upper, poolSqrtPrice);
+  const { reserveA: reserveA1, reserveB: reserveB1 } = reservesAt(L1, sqrt1Lower, sqrt1Upper, sqrt1Lower);
 
   const poolSnapshot: PoolSnapshot = {
     poolSqrtPrice,
@@ -64,8 +67,8 @@ describe('simulateSwapExactIn', () => {
     feeAIn: fee,
     feeBIn: fee,
     protocolFeeRatioD3: 0,
-    tokenAScale: ONE,
-    tokenBScale: ONE,
+    tokenAScale: 1n,
+    tokenBScale: 1n,
     kinds: 0,
   };
 
@@ -77,8 +80,7 @@ describe('simulateSwapExactIn', () => {
   const getTick: TickFetcher = (t) => tickMap.get(t) ?? null;
 
   it('non-draining amount stays in single tick (A→B)', () => {
-    const binAmountIn = (L0 * (sqrt0Upper - poolSqrtPrice)) / ONE;
-    const smallIn = binAmountIn / 2n;
+    const smallIn = drainAmount(reserveA0, reserveB0, sqrt0Lower, sqrt0Upper, poolSqrtPrice, fee, true, 0n) / 2n;
     const result = simulateSwapExactIn(poolSnapshot, config, getTick, smallIn, true);
     expect(result.amountOut).toBeGreaterThan(0n);
     expect(result.amountIn).toBe(smallIn);
@@ -88,11 +90,7 @@ describe('simulateSwapExactIn', () => {
   });
 
   it('non-draining amount stays in single tick (B→A)', () => {
-    const sqrtLower = tickSqrtPrice(tickSpacing, 0);
-    const invPrice = (ONE * ONE) / poolSqrtPrice;
-    const invLower = (ONE * ONE) / sqrtLower;
-    const binAmountIn = clip((L0 * invLower) / ONE - (L0 * invPrice) / ONE, 0n);
-    const smallIn = binAmountIn / 2n;
+    const smallIn = drainAmount(reserveA0, reserveB0, sqrt0Lower, sqrt0Upper, poolSqrtPrice, fee, false, 0n) / 2n;
     const result = simulateSwapExactIn(poolSnapshot, config, getTick, smallIn, false);
     expect(result.amountOut).toBeGreaterThan(0n);
     expect(result.tickDeltas.length).toBe(1);
@@ -115,8 +113,9 @@ describe('simulateSwapExactIn', () => {
     const sqrtMinus1Lower = tickSqrtPrice(tickSpacing, -1);
     const sqrtMinus1Upper = tickSqrtPrice(tickSpacing, 0);
     const LMinus1 = 6000n * ONE;
-    const reserveAMinus1 = 1n;
-    const reserveBMinus1 = (LMinus1 * (sqrtMinus1Upper - sqrtMinus1Lower)) / ONE;
+    // Reached by B-in from its upper edge, so it holds only A.
+    const { reserveA: reserveAMinus1, reserveB: reserveBMinus1 } =
+      reservesAt(LMinus1, sqrtMinus1Lower, sqrtMinus1Upper, sqrtMinus1Upper);
 
     const baTickMap = new Map<number, TickState>([
       [0, { reserveA: reserveA0, reserveB: reserveB0, totalSupply: L0, binIdsByTick: [] }],
@@ -168,9 +167,8 @@ describe('simulateSwapExactIn', () => {
     const sqrtMinus2Lower = tickSqrtPrice(tickSpacing, -2);
     const sqrtMinus2Upper = tickSqrtPrice(tickSpacing, -1);
     const LMinus2 = 6000n * ONE;
-    const reserveAMinus2 = 100n * ONE;
-    const reserveBMinus2 =
-      (LMinus2 * (sqrtMinus2Upper - sqrtMinus2Lower)) / ONE;
+    const { reserveA: reserveAMinus2, reserveB: reserveBMinus2 } =
+      reservesAt(LMinus2, sqrtMinus2Lower, sqrtMinus2Upper, sqrtMinus2Upper);
     const getTickAcrossGap: TickFetcher = (tick) => {
       if (tick === 0) {
         return {
@@ -223,8 +221,7 @@ describe('simulateSwapExactOut', () => {
   const L0 = 10000n * ONE;
   const fee = BigInt('3000000000000000');
 
-  const reserveA0 = (L0 * (sqrt0Upper - poolSqrtPrice)) / ONE;
-  const reserveB0 = (L0 * (poolSqrtPrice - sqrt0Lower)) / ONE;
+  const { reserveA: reserveA0, reserveB: reserveB0 } = reservesAt(L0, sqrt0Lower, sqrt0Upper, poolSqrtPrice);
 
   const poolSnapshot: PoolSnapshot = {
     poolSqrtPrice,
@@ -239,8 +236,8 @@ describe('simulateSwapExactOut', () => {
     feeAIn: fee,
     feeBIn: fee,
     protocolFeeRatioD3: 0,
-    tokenAScale: ONE,
-    tokenBScale: ONE,
+    tokenAScale: 1n,
+    tokenBScale: 1n,
     kinds: 0,
   };
 
@@ -285,8 +282,8 @@ describe('simulateSwapExactOut', () => {
     const sqrt1Lower = sqrt0Upper;
     const sqrt1Upper = tickSqrtPrice(tickSpacing, 2);
     const L1 = 8000n * ONE;
-    const reserveA1 = (L1 * (sqrt1Upper - sqrt1Lower)) / ONE;
-    const reserveB1 = ONE;
+    // Reached by A-in from its lower edge, so it holds only B.
+    const { reserveA: reserveA1, reserveB: reserveB1 } = reservesAt(L1, sqrt1Lower, sqrt1Upper, sqrt1Lower);
 
     const multiTickMap = new Map<number, TickState>([
       [0, { reserveA: reserveA0, reserveB: reserveB0, totalSupply: L0, binIdsByTick: [] }],
@@ -307,8 +304,8 @@ describe('simulateSwapExactOut', () => {
     const sqrtMinus1Lower = tickSqrtPrice(tickSpacing, -1);
     const sqrtMinus1Upper = tickSqrtPrice(tickSpacing, 0);
     const LMinus1 = 6000n * ONE;
-    const reserveAMinus1 = ONE;
-    const reserveBMinus1 = (LMinus1 * (sqrtMinus1Upper - sqrtMinus1Lower)) / ONE;
+    const { reserveA: reserveAMinus1, reserveB: reserveBMinus1 } =
+      reservesAt(LMinus1, sqrtMinus1Lower, sqrtMinus1Upper, sqrtMinus1Upper);
 
     const multiTickMap = new Map<number, TickState>([
       [0, { reserveA: reserveA0, reserveB: reserveB0, totalSupply: L0, binIdsByTick: [] }],
@@ -437,7 +434,7 @@ describe('block 25535942 movement-bin gap regression', () => {
 describe('starting tick far from zero and at the tick range edge', () => {
   const fee = BigInt('3000000000000000');
   const config = (tickSpacing: number): PoolConfig => ({
-    tickSpacing, feeAIn: fee, feeBIn: fee, protocolFeeRatioD3: 0, tokenAScale: ONE, tokenBScale: ONE, kinds: 0,
+    tickSpacing, feeAIn: fee, feeBIn: fee, protocolFeeRatioD3: 0, tokenAScale: 1n, tokenBScale: 1n, kinds: 0,
   });
   const singleTickPool = (tick: number, tickSpacing: number) => {
     const { sqrtLowerPrice, sqrtUpperPrice } = tickSqrtPrices(tickSpacing, tick);
@@ -468,7 +465,7 @@ describe('starting tick far from zero and at the tick range edge', () => {
     const tickSpacing = 1;
     const top = 322_377; // the last tick whose upper edge is a valid price
     const { pool, getTick } = singleTickPool(top, tickSpacing);
-    const result = simulateSwapExactIn(pool, config(tickSpacing), getTick, 10n ** 40n, true);
+    const result = simulateSwapExactIn(pool, config(tickSpacing), getTick, 10n ** 38n, true);
     expect(result.amountOut).toBeGreaterThan(0n);
   });
 });

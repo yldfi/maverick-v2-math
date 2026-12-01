@@ -109,9 +109,9 @@ describe('computeSwapExactIn', () => {
   const fee = BigInt('3000000000000000'); // 0.3%
 
   it('swap A in: increases sqrtPrice, returns output', () => {
-    const deltaP = sqrtUpperPrice - sqrtPrice;
-    const reserveA = (liquidity * deltaP) / ONE;
-    const reserveB = (liquidity * (sqrtPrice - sqrtLowerPrice)) / ONE;
+    // Maverick reserves: A = L * (p - lower), B = L * (1/p - 1/upper).
+    const reserveA = (liquidity * (sqrtPrice - sqrtLowerPrice)) / ONE;
+    const reserveB = (liquidity * ((ONE * ONE) / sqrtPrice - (ONE * ONE) / sqrtUpperPrice)) / ONE;
     const result = computeSwapExactIn(
       sqrtPrice,
       { currentReserveA: reserveA, currentReserveB: reserveB, currentLiquidity: liquidity },
@@ -129,9 +129,9 @@ describe('computeSwapExactIn', () => {
   });
 
   it('swap B in: decreases sqrtPrice, returns output', () => {
-    const deltaP = sqrtUpperPrice - sqrtPrice;
-    const reserveA = (liquidity * deltaP) / ONE;
-    const reserveB = (liquidity * (sqrtPrice - sqrtLowerPrice)) / ONE;
+    // Maverick reserves: A = L * (p - lower), B = L * (1/p - 1/upper).
+    const reserveA = (liquidity * (sqrtPrice - sqrtLowerPrice)) / ONE;
+    const reserveB = (liquidity * ((ONE * ONE) / sqrtPrice - (ONE * ONE) / sqrtUpperPrice)) / ONE;
     const result = computeSwapExactIn(
       sqrtPrice,
       { currentReserveA: reserveA, currentReserveB: reserveB, currentLiquidity: liquidity },
@@ -149,10 +149,9 @@ describe('computeSwapExactIn', () => {
   });
 
   it('exact-out A in: returns input estimate', () => {
-    // reserves must match liquidity: reserveA = L * (sqrtUpper - sqrtP) / ONE
-    const deltaP = sqrtUpperPrice - sqrtPrice;
-    const reserveA = (liquidity * deltaP) / ONE;
-    const reserveB = (liquidity * (sqrtPrice - sqrtLowerPrice)) / ONE;
+    // Maverick reserves: A = L * (p - lower), B = L * (1/p - 1/upper).
+    const reserveA = (liquidity * (sqrtPrice - sqrtLowerPrice)) / ONE;
+    const reserveB = (liquidity * ((ONE * ONE) / sqrtPrice - (ONE * ONE) / sqrtUpperPrice)) / ONE;
     const result = computeSwapExactOut(
       sqrtPrice,
       { currentReserveA: reserveA, currentReserveB: reserveB, currentLiquidity: liquidity },
@@ -170,9 +169,9 @@ describe('computeSwapExactIn', () => {
   });
 
   it('exact-out B in: returns input estimate', () => {
-    const deltaP = sqrtUpperPrice - sqrtPrice;
-    const reserveA = (liquidity * deltaP) / ONE;
-    const reserveB = (liquidity * (sqrtPrice - sqrtLowerPrice)) / ONE;
+    // Maverick reserves: A = L * (p - lower), B = L * (1/p - 1/upper).
+    const reserveA = (liquidity * (sqrtPrice - sqrtLowerPrice)) / ONE;
+    const reserveB = (liquidity * ((ONE * ONE) / sqrtPrice - (ONE * ONE) / sqrtUpperPrice)) / ONE;
     const result = computeSwapExactOut(
       sqrtPrice,
       { currentReserveA: reserveA, currentReserveB: reserveB, currentLiquidity: liquidity },

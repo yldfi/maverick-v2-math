@@ -1,5 +1,4 @@
 import { ONE } from './constants.js';
-import { mulDown, divDown } from './math.js';
 import { tickSqrtPrices, getTickSqrtPriceAndL } from './tickMath.js';
 import type { TickState } from './types.js';
 import {
@@ -42,7 +41,8 @@ export interface SwapQuote {
 
 /** 
  * Determine TickMode from tick's bin kinds array (order matches binIdsByTick).
- * Right(1)→TOKEN_B (flipped fee), Left(2)→TOKEN_A (standard), Both(3)→BOTH.
+ * Right(1)→TOKEN_B, Left(2)→TOKEN_A, Both(3)→BOTH. Informational only: the
+ * pool's fee depends on the swap direction, not on the tick mode.
  */
 export function determineTickMode(binKinds: number[]): TickMode {
   let hasRight = false;
@@ -53,7 +53,7 @@ export function determineTickMode(binKinds: number[]): TickMode {
     else if (kind === 2) hasLeft = true;
     else if (kind === 3) hasBoth = true;
   }
-  if (hasRight && (hasLeft || hasBoth)) return TickMode.BOTH;
+  if (hasBoth || (hasRight && hasLeft)) return TickMode.BOTH;
   if (hasRight) return TickMode.TOKEN_B;
   return TickMode.TOKEN_A;
 }
@@ -106,7 +106,7 @@ export function getSwapQuote(
       : ((endPrice - startPrice) * ONE) / startPrice)
     : 0n;
 
-  const totalFee = result.deltaInErc - mulDown(result.deltaInErc, ONE - fee);
+  const totalFee = result.feeBasis;
   const protocolFee = protocolFeeD3 === 0n ? 0n : result.deltaInErc - result.deltaInBinInternal;
   const lpFee = totalFee > protocolFee ? totalFee - protocolFee : 0n;
 
@@ -138,19 +138,11 @@ export function getMaxSwapExactIn(
     currentReserveB: tickInfo.reserveB,
     currentLiquidity: tickInfo.liquidity,
   };
-  let lo = 0n;
-  const maxToBin = tokenAIn
-    ? (tickInfo.liquidity * (tickInfo.sqrtUpper - poolSqrtPrice)) / ONE
-    : divDown(tickInfo.liquidity, tickInfo.sqrtLower) - divDown(tickInfo.liquidity, poolSqrtPrice);
-  // hi must account for fee: user pays feeBasis on top of binAmount → hi ~ binAmount * ONE / (ONE - fee)
-  let hi = (maxToBin * ONE) / (ONE - fee) + 1n;
-
-  while (lo < hi) {
-    const mid = (lo + hi + 1n) / 2n;
-    const r = computeSwapExactIn(poolSqrtPrice, tickData, mid, tokenAIn, fee, protocolFeeD3, tickInfo.sqrtLower, tickInfo.sqrtUpper);
-    if (r.excess > 0n) hi = mid - 1n;
-    else lo = mid;
-  }
+  // The largest input with no excess is exactly the input that drains the tick.
+  const drain = computeSwapExactIn(
+    poolSqrtPrice, tickData, 2n ** 255n, tokenAIn, fee, protocolFeeD3, tickInfo.sqrtLower, tickInfo.sqrtUpper,
+  );
+  const lo = drain.deltaInErc;
 
   return getSwapQuote(poolSqrtPrice, tickInfo, lo, tokenAIn, false, fee, protocolFeeD3);
 }
