@@ -63,13 +63,52 @@ export function decodeTick(response: TickResponse): TickState {
   };
 }
 
+// Read an ABI word as a two's-complement signed integer of the given width.
+function wordToInt(word: string, bits: number): number {
+  return Number(BigInt.asIntN(bits, BigInt(word)));
+}
+
+function expectWords(raw: unknown, count: number, what: string): string[] {
+  if (!Array.isArray(raw) || raw.length < count) {
+    throw new Error(`Unexpected ${what} response: expected ${count} ABI words`);
+  }
+  return raw as string[];
+}
+
+/** Decode the 9 ABI words returned by `getState()`. */
+export function decodeStateWords(raw: string[]): State {
+  const w = expectWords(raw, 9, 'getState()');
+  return {
+    reserveA: BigInt(w[0]),
+    reserveB: BigInt(w[1]),
+    lastTwaD8: BigInt.asIntN(64, BigInt(w[2])),
+    lastLogPriceD8: BigInt.asIntN(64, BigInt(w[3])),
+    lastTimestamp: Number(BigInt(w[4])),
+    activeTick: wordToInt(w[5], 32),
+    isLocked: BigInt(w[6]) !== 0n,
+    binCounter: Number(BigInt(w[7])),
+    protocolFeeRatioD3: Number(BigInt(w[8])),
+  };
+}
+
+/** Decode the 7 ABI words returned by `getTick(int32)`. */
+export function decodeTickWords(raw: string[]): TickState {
+  const w = expectWords(raw, 7, 'getTick(int32)');
+  return {
+    reserveA: BigInt(w[0]),
+    reserveB: BigInt(w[1]),
+    totalSupply: BigInt(w[2]),
+    binIdsByTick: [3, 4, 5, 6].map(i => Number(BigInt(w[i]))).filter(id => id > 0),
+  };
+}
+
 export function decodeBin(raw: string[]): BinStateResponse {
   return {
     mergeBinBalance: BigInt(raw[0]),
     tickBalance: BigInt(raw[1]),
     totalSupply: BigInt(raw[2]),
     kind: Number(BigInt(raw[3])),
-    tick: Number(BigInt(raw[4])),
+    tick: wordToInt(raw[4], 32),
     mergeId: Number(BigInt(raw[5])),
   };
 }
@@ -81,8 +120,8 @@ export async function fetchBin(rpc: RpcConfig, poolAddress: string, binId: numbe
 
 export async function fetchTickWithMode(rpc: RpcConfig, poolAddress: string, tick: number): Promise<TickState & { mode: TickMode }> {
   const data = await rpcCall(rpc, poolAddress, 'getTick(int32)', [tick]);
-  const raw = data as unknown as string[];
-  const binIds = [3, 4, 5, 6].map(i => Number(BigInt(raw[i]))).filter(id => id > 0);
+  const tickState = decodeTickWords(data as string[]);
+  const binIds = tickState.binIdsByTick;
 
   const binKinds: number[] = [];
   for (const binId of binIds) {
@@ -91,22 +130,19 @@ export async function fetchTickWithMode(rpc: RpcConfig, poolAddress: string, tic
   }
 
   return {
-    reserveA: BigInt(raw[0]),
-    reserveB: BigInt(raw[1]),
-    totalSupply: BigInt(raw[2]),
-    binIdsByTick: binIds,
+    ...tickState,
     mode: determineTickMode(binKinds),
   };
 }
 
 export async function fetchState(rpc: RpcConfig, poolAddress: string): Promise<State> {
   const data = await rpcCall(rpc, poolAddress, 'getState()', []);
-  return decodeState(data as unknown as StateResponse);
+  return decodeStateWords(data as string[]);
 }
 
 export async function fetchTick(rpc: RpcConfig, poolAddress: string, tick: number): Promise<TickState> {
   const data = await rpcCall(rpc, poolAddress, 'getTick(int32)', [tick]);
-  return decodeTick(data as unknown as TickResponse);
+  return decodeTickWords(data as string[]);
 }
 
 export async function fetchFee(rpc: RpcConfig, poolAddress: string, tokenAIn: boolean): Promise<bigint> {
@@ -426,12 +462,13 @@ export function encodeFunctionCall(
   };
 }
 
-function encodeArg(arg: unknown): string {
+export function encodeArg(arg: unknown): string {
   if (typeof arg === 'boolean') {
     return arg ? '0'.repeat(63) + '1' : '0'.repeat(64);
   }
   if (typeof arg === 'number' || typeof arg === 'bigint') {
-    return BigInt(arg).toString(16).padStart(64, '0');
+    // Negative values are encoded as 256-bit two's complement, as the ABI requires.
+    return BigInt.asUintN(256, BigInt(arg)).toString(16).padStart(64, '0');
   }
   if (typeof arg === 'string' && /^0x[0-9a-fA-F]{40}$/.test(arg)) {
     return arg.slice(2).padStart(64, '0');

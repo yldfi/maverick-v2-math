@@ -433,3 +433,42 @@ describe('block 25535942 movement-bin gap regression', () => {
     },
   );
 });
+
+describe('starting tick far from zero and at the tick range edge', () => {
+  const fee = BigInt('3000000000000000');
+  const config = (tickSpacing: number): PoolConfig => ({
+    tickSpacing, feeAIn: fee, feeBIn: fee, protocolFeeRatioD3: 0, tokenAScale: ONE, tokenBScale: ONE, kinds: 0,
+  });
+  const singleTickPool = (tick: number, tickSpacing: number) => {
+    const { sqrtLowerPrice, sqrtUpperPrice } = tickSqrtPrices(tickSpacing, tick);
+    const poolSqrtPrice = sqrtLowerPrice + (sqrtUpperPrice - sqrtLowerPrice) / 2n;
+    const state = makeTickData(tick, tickSpacing, 1000n * ONE, poolSqrtPrice);
+    const pool: PoolSnapshot = { poolSqrtPrice, activeTick: tick, reserveA: state.reserveA, reserveB: state.reserveB, protocolFeeRatioD3: 0 };
+    const getTick: TickFetcher = (t) => (t === tick ? state : null);
+    return { pool, getTick };
+  };
+
+  for (const tick of [15_000, -15_000]) {
+    it(`quotes a pool whose active tick is ${tick}`, () => {
+      const { pool, getTick } = singleTickPool(tick, 1);
+      const amount = ONE / 1000n;
+      expect(simulateSwapExactIn(pool, config(1), getTick, amount, true).amountOut).toBeGreaterThan(0n);
+      expect(simulateSwapExactIn(pool, config(1), getTick, amount, false).amountOut).toBeGreaterThan(0n);
+      expect(simulateSwapExactOut(pool, config(1), getTick, amount / 2n, true).amountIn).toBeGreaterThan(0n);
+    });
+  }
+
+  it('finds the price tick even when activeTick is a stale hint', () => {
+    const { pool, getTick } = singleTickPool(15_000, 1);
+    const stale = { ...pool, activeTick: 0 };
+    expect(simulateSwapExactIn(stale, config(1), getTick, ONE / 1000n, true).amountOut).toBeGreaterThan(0n);
+  });
+
+  it('stops at the top of the tick range instead of throwing TickMaxExceeded', () => {
+    const tickSpacing = 1;
+    const top = 322_377; // the last tick whose upper edge is a valid price
+    const { pool, getTick } = singleTickPool(top, tickSpacing);
+    const result = simulateSwapExactIn(pool, config(tickSpacing), getTick, 10n ** 40n, true);
+    expect(result.amountOut).toBeGreaterThan(0n);
+  });
+});
