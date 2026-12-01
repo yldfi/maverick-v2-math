@@ -133,6 +133,16 @@ describe('tick walking', () => {
     expect(() => simulateSwapExactIn(snap(5), config(), getTick, ONE, true, 4)).toThrow(/PoolCurrentTickBeyondSwapLimit/);
   });
 
+  it('rejects amounts outside uint128, which the Quoter cannot take', () => {
+    const getTick: TickFetcher = (t) => (t === 0 ? tickAt(0, 1, 1000n * ONE, 'mid') : null);
+    for (const amount of [1n << 128n, -1n]) {
+      expect(() => simulateSwapExactIn(snap(0), config(), getTick, amount, true)).toThrow(RangeError);
+      expect(() => simulateSwapExactOut(snap(0), config(), getTick, amount, true)).toThrow(RangeError);
+    }
+    const max = (1n << 128n) - 1n; // still accepted: a partial fill
+    expect(simulateSwapExactIn(snap(0), config(), getTick, max, true).swappedToMaxPrice).toBe(true);
+  });
+
   it('ends on the limit tick when the limit stops the swap', () => {
     const getTick: TickFetcher = (t) => (t >= 0 && t <= 10 ? tickAt(t, 1, 1000n * ONE, t === 0 ? 'mid' : 'lower') : null);
     const r = simulateSwapExactIn(snap(0), config(), getTick, 10n ** 30n, true, 3);
