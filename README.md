@@ -155,7 +155,7 @@ console.log(state.snapshot.poolSqrtPrice, state.snapshot.activeTick, state.confi
 
 | Function | Description |
 |----------|-------------|
-| `simulateSwapExactIn(pool, config, getTick, amountIn, tokenAIn, tickLimit?)` | Walk ticks from the active tick until the input is used. Amounts in token units; throws if `tickLimit` is behind the active tick, as the pool does |
+| `simulateSwapExactIn(pool, config, getTick, amountIn, tokenAIn, tickLimit?)` | Walk ticks from the active tick until the input is used. Amounts in token units, at most 2^128 − 1 (the Quoter's `uint128`); throws if `tickLimit` is behind the active tick, as the pool does |
 | `simulateSwapExactOut(pool, config, getTick, amountOut, tokenAIn, tickLimit?)` | Walk ticks until the requested output is filled. Amounts in token units |
 
 ### Tick Math

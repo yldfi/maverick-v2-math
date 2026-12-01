@@ -465,7 +465,7 @@ describe('starting tick far from zero and at the tick range edge', () => {
     const tickSpacing = 1;
     const top = 322_377; // the last tick whose upper edge is a valid price
     const { pool, getTick } = singleTickPool(top, tickSpacing);
-    const result = simulateSwapExactIn(pool, config(tickSpacing), getTick, 10n ** 40n, true);
+    const result = simulateSwapExactIn(pool, config(tickSpacing), getTick, 10n ** 38n, true);
     expect(result.amountOut).toBeGreaterThan(0n);
   });
 });

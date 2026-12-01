@@ -14,6 +14,8 @@ export interface PoolSnapshot {
 
 export type TickFetcher = (tick: number) => TickState | null;
 
+const MAX_UINT128 = (1n << 128n) - 1n;
+
 // Highest tick whose upper edge (tick + 1) is still a valid price for this spacing.
 function maxUsableTick(tickSpacing: number): number {
   return Math.floor(MAX_TICK_32 / tickSpacing) - 1;
@@ -43,6 +45,11 @@ function simulateSwap(
   exactOutput: boolean,
   tickLimit?: number,
 ): SimulatedSwap {
+  // The Quoter takes a uint128 amount; larger amounts can overflow the pool's
+  // 256-bit math and revert on-chain, which BigInt would not reproduce.
+  if (amount < 0n || amount > MAX_UINT128) {
+    throw new RangeError(`Swap amount ${amount} is outside uint128`);
+  }
   const { tickSpacing } = config;
   const inScale = tokenAIn ? config.tokenAScale : config.tokenBScale;
   const outScale = tokenAIn ? config.tokenBScale : config.tokenAScale;
