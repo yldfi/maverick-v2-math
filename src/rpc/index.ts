@@ -5,6 +5,11 @@ import { TickMode, determineTickMode } from '../poolLens.js';
 export interface RpcConfig {
   rpcUrl: string;
   poolLensAddress?: string;
+  /**
+   * Block to read at: a block number or a tag such as 'latest' (the default).
+   * Pin a number so the several calls behind one snapshot see the same state.
+   */
+  blockTag?: number | bigint | string;
 }
 
 export interface StateResponse {
@@ -103,6 +108,7 @@ export function decodeTickWords(raw: string[]): TickState {
 }
 
 export function decodeBin(raw: string[]): BinStateResponse {
+  expectWords(raw, 6, 'getBin(uint32)');
   return {
     mergeBinBalance: BigInt(raw[0]),
     tickBalance: BigInt(raw[1]),
@@ -466,17 +472,18 @@ export function encodeArg(arg: unknown): string {
   if (typeof arg === 'boolean') {
     return arg ? '0'.repeat(63) + '1' : '0'.repeat(64);
   }
-  if (typeof arg === 'number' || typeof arg === 'bigint') {
+  if ((typeof arg === 'number' && Number.isSafeInteger(arg)) || typeof arg === 'bigint') {
+    const value = BigInt(arg);
+    if (value >= 2n ** 256n || value < -(2n ** 255n)) {
+      throw new Error(`Cannot ABI-encode ${value}: out of 256-bit range`);
+    }
     // Negative values are encoded as 256-bit two's complement, as the ABI requires.
-    return BigInt.asUintN(256, BigInt(arg)).toString(16).padStart(64, '0');
+    return BigInt.asUintN(256, value).toString(16).padStart(64, '0');
   }
-  if (typeof arg === 'string' && /^0x[0-9a-fA-F]{40}$/.test(arg)) {
+  if (typeof arg === 'string' && /^0x[0-9a-fA-F]{1,64}$/.test(arg)) {
     return arg.slice(2).padStart(64, '0');
   }
-  if (typeof arg === 'string' && /^0x[0-9a-fA-F]+$/.test(arg)) {
-    return arg.slice(2).padStart(64, '0');
-  }
-  return '0'.repeat(64);
+  throw new Error(`Cannot ABI-encode argument ${String(arg)}: expected a boolean, integer, bigint or 0x hex word`);
 }
 
 async function rpcCall(rpc: RpcConfig, to: string, signature: string, args: unknown[]): Promise<unknown> {
@@ -486,7 +493,7 @@ async function rpcCall(rpc: RpcConfig, to: string, signature: string, args: unkn
     jsonrpc: '2.0',
     id: 1,
     method: 'eth_call',
-    params: [call, 'latest'],
+    params: [call, blockParam(rpc.blockTag)],
   };
 
   const response = await fetch(rpc.rpcUrl, {
@@ -498,7 +505,16 @@ async function rpcCall(rpc: RpcConfig, to: string, signature: string, args: unkn
   const json = await response.json() as { result?: string; error?: { message: string } };
   if (!json.result) throw new Error(`RPC error: ${json.error?.message ?? 'unknown'}`);
 
+  if (json.result === '0x') {
+    throw new Error(`Empty result from ${signature} at ${to}: is it the right contract on this chain?`);
+  }
   return decodeResult(json.result, signature);
+}
+
+function blockParam(blockTag: RpcConfig['blockTag']): string {
+  if (blockTag === undefined) return 'latest';
+  if (typeof blockTag === 'string') return blockTag;
+  return '0x' + BigInt(blockTag).toString(16);
 }
 
 function decodeResult(hex: string, _signature: string): unknown {

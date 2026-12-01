@@ -45,3 +45,19 @@ describe('decodeBin', () => {
     expect(decodeBin(raw).tick).toBe(-1);
   });
 });
+
+describe('encodeArg rejects values it cannot encode', () => {
+  it.each([['-17'], [undefined], [1.5], ['0x' + '1'.repeat(80)], [2n ** 256n]])('%s', (arg) => {
+    expect(() => encodeArg(arg)).toThrow();
+  });
+
+  it('still encodes addresses and hex words', () => {
+    expect(encodeArg('0x' + 'ab'.repeat(20))).toBe('0'.repeat(24) + 'ab'.repeat(20));
+  });
+});
+
+describe('decodeBin', () => {
+  it('rejects a short response', () => {
+    expect(() => decodeBin([word(1n)])).toThrow(/getBin/);
+  });
+});
