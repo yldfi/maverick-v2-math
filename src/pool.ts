@@ -27,19 +27,24 @@ function movePriceAcrossEmptyGap(
   return sqrtPrice;
 }
 
-function findStartingTick(poolSqrtPrice: bigint, tickSpacing: number, _getTick: TickFetcher): number {
-  let tick = 0;
-  const maxSearch = 10000;
+// Highest tick whose upper edge (tick + 1) is still a valid price for this spacing.
+function maxUsableTick(tickSpacing: number): number {
+  return Math.floor(MAX_TICK_32 / tickSpacing) - 1;
+}
 
-  const p0 = tickSqrtPrice(tickSpacing, 0);
-  const searchDirection = poolSqrtPrice < p0 ? -1 : 1;
+function minUsableTick(tickSpacing: number): number {
+  return -Math.floor(MAX_TICK_32 / tickSpacing);
+}
 
-  for (let i = 0; i < maxSearch; i++) {
-    const lower = tickSqrtPrice(tickSpacing, tick);
-    const upper = tickSqrtPrice(tickSpacing, tick + 1);
-    if (poolSqrtPrice >= lower && poolSqrtPrice < upper) return tick;
-    tick += searchDirection;
-  }
+// Find the tick whose [lower, upper) price range holds poolSqrtPrice, starting from
+// the pool's activeTick so the walk is short; it is bounded by the valid tick range.
+function findStartingTick(poolSqrtPrice: bigint, tickSpacing: number, hint: number): number {
+  const minTick = minUsableTick(tickSpacing);
+  const maxTick = maxUsableTick(tickSpacing);
+  let tick = Math.min(Math.max(Number.isInteger(hint) ? hint : 0, minTick), maxTick);
+
+  while (tick > minTick && poolSqrtPrice < tickSqrtPrice(tickSpacing, tick)) tick--;
+  while (tick < maxTick && poolSqrtPrice >= tickSqrtPrice(tickSpacing, tick + 1)) tick++;
   return tick;
 }
 
@@ -61,7 +66,7 @@ export function simulateSwapExactIn(
   const tickSpacing = config.tickSpacing;
 
   const direction = tokenAIn ? 1 : -1;
-  let currentTick = findStartingTick(currentSqrtPrice, tickSpacing, getTick);
+  let currentTick = findStartingTick(currentSqrtPrice, tickSpacing, pool.activeTick);
 
   let iterations = 0;
   let reachedLimit = false;
@@ -70,8 +75,10 @@ export function simulateSwapExactIn(
     if (tokenAIn && currentTick > limit) { reachedLimit = true; break; }
     if (!tokenAIn && currentTick < limit) { reachedLimit = true; break; }
 
-    const absTick = Math.abs(currentTick) * tickSpacing;
-    if (absTick > MAX_TICK_32) { reachedLimit = true; break; }
+    if (currentTick > maxUsableTick(tickSpacing) || currentTick < minUsableTick(tickSpacing)) {
+      reachedLimit = true;
+      break;
+    }
 
     const { sqrtLowerPrice, sqrtUpperPrice } = tickSqrtPrices(tickSpacing, currentTick);
     currentSqrtPrice = movePriceAcrossEmptyGap(
@@ -168,7 +175,7 @@ export function simulateSwapExactOut(
   const tickSpacing = config.tickSpacing;
 
   const direction = tokenAIn ? 1 : -1;
-  let currentTick = findStartingTick(currentSqrtPrice, tickSpacing, getTick);
+  let currentTick = findStartingTick(currentSqrtPrice, tickSpacing, pool.activeTick);
 
   let iterations = 0;
   let reachedLimit = false;
@@ -177,8 +184,10 @@ export function simulateSwapExactOut(
     if (tokenAIn && currentTick > limit) { reachedLimit = true; break; }
     if (!tokenAIn && currentTick < limit) { reachedLimit = true; break; }
 
-    const absTick = Math.abs(currentTick) * tickSpacing;
-    if (absTick > MAX_TICK_32) { reachedLimit = true; break; }
+    if (currentTick > maxUsableTick(tickSpacing) || currentTick < minUsableTick(tickSpacing)) {
+      reachedLimit = true;
+      break;
+    }
 
     const { sqrtLowerPrice, sqrtUpperPrice } = tickSqrtPrices(tickSpacing, currentTick);
     currentSqrtPrice = movePriceAcrossEmptyGap(

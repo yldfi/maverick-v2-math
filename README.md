@@ -59,7 +59,7 @@ const quote = getSwapQuote(
   true,        // tokenAIn
   false,       // exactOutput
   2000000000000000n, // 0.2% fee
-  0,           // protocolFeeRatioD3
+  0n,          // protocolFeeRatioD3
 );
 
 console.log(quote.amountOut.toString());
@@ -120,8 +120,9 @@ import { fetchFullPoolState, fetchPoolSnapshot } from '@yldfi/maverick-v2-math/r
 const rpc = { rpcUrl: 'https://eth.llamarpc.com' };
 const poolAddress = '0x5e606e3f0c0afa2a545624ef65f6aa7e31a9772e';
 
-const state = await fetchFullPoolState(rpc, poolAddress);
-console.log(state.poolSqrtPrice, state.activeTick, state.tickSpacing);
+// Pin a block so every call behind the snapshot reads the same state.
+const state = await fetchFullPoolState({ ...rpc, blockTag: 21_000_000 }, poolAddress);
+console.log(state.snapshot.poolSqrtPrice, state.snapshot.activeTick, state.config.tickSpacing);
 ```
 
 ## API Reference
@@ -173,7 +174,7 @@ console.log(state.poolSqrtPrice, state.activeTick, state.tickSpacing);
 | `fetchTickWithMode(rpc, poolAddress, tick)` | Fetch tick reserves and determine `TickMode` |
 | `fetchBin(rpc, poolAddress, binId)` | Fetch a single bin's state |
 | `selector(signature)` | Compute a function selector using inline Keccak-256 |
-| `encodeFunctionCall(signature, args)` | Encode an `eth_call` data payload |
+| `encodeFunctionCall(to, signature, args)` | Encode an `eth_call` request; throws on arguments it cannot encode |
 
 ## Testing Accuracy
 
@@ -184,12 +185,12 @@ The math is tested against on-chain Maverick V2 Quoter results on mainnet. For p
 3. **Run periodic regression tests**: re-test against live pools after protocol upgrades
 
 ```typescript
-import { getSwapQuote } from '@yldfi/maverick-v2-math';
+import { getSwapQuote, getActiveTickInfo } from '@yldfi/maverick-v2-math';
 import { fetchFullPoolState } from '@yldfi/maverick-v2-math/rpc';
 
-const state = await fetchFullPoolState({ rpcUrl }, pool);
-const tickInfo = getActiveTickInfo(state, state.config, state.activeTick, state.activeTick.mode);
-const offChain = getSwapQuote(state.poolSqrtPrice, tickInfo, dx, true, false, fee, 0);
+const { snapshot, config, activeTickState } = await fetchFullPoolState({ rpcUrl }, pool);
+const tickInfo = getActiveTickInfo(snapshot, config, activeTickState, activeTickState.mode);
+const offChain = getSwapQuote(tickInfo.sqrtPrice, tickInfo, dx, true, false, config.feeAIn, 0n);
 ```
 
 ## Tick Mode Reference

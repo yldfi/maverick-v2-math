@@ -5,6 +5,11 @@ import { TickMode, determineTickMode } from '../poolLens.js';
 export interface RpcConfig {
   rpcUrl: string;
   poolLensAddress?: string;
+  /**
+   * Block to read at: a block number or a tag such as 'latest' (the default).
+   * Pin a number so the several calls behind one snapshot see the same state.
+   */
+  blockTag?: number | bigint | string;
 }
 
 export interface StateResponse {
@@ -63,13 +68,53 @@ export function decodeTick(response: TickResponse): TickState {
   };
 }
 
+// Read an ABI word as a two's-complement signed integer of the given width.
+function wordToInt(word: string, bits: number): number {
+  return Number(BigInt.asIntN(bits, BigInt(word)));
+}
+
+function expectWords(raw: unknown, count: number, what: string): string[] {
+  if (!Array.isArray(raw) || raw.length < count) {
+    throw new Error(`Unexpected ${what} response: expected ${count} ABI words`);
+  }
+  return raw as string[];
+}
+
+/** Decode the 9 ABI words returned by `getState()`. */
+export function decodeStateWords(raw: string[]): State {
+  const w = expectWords(raw, 9, 'getState()');
+  return {
+    reserveA: BigInt(w[0]),
+    reserveB: BigInt(w[1]),
+    lastTwaD8: BigInt.asIntN(64, BigInt(w[2])),
+    lastLogPriceD8: BigInt.asIntN(64, BigInt(w[3])),
+    lastTimestamp: Number(BigInt(w[4])),
+    activeTick: wordToInt(w[5], 32),
+    isLocked: BigInt(w[6]) !== 0n,
+    binCounter: Number(BigInt(w[7])),
+    protocolFeeRatioD3: Number(BigInt(w[8])),
+  };
+}
+
+/** Decode the 7 ABI words returned by `getTick(int32)`. */
+export function decodeTickWords(raw: string[]): TickState {
+  const w = expectWords(raw, 7, 'getTick(int32)');
+  return {
+    reserveA: BigInt(w[0]),
+    reserveB: BigInt(w[1]),
+    totalSupply: BigInt(w[2]),
+    binIdsByTick: [3, 4, 5, 6].map(i => Number(BigInt(w[i]))).filter(id => id > 0),
+  };
+}
+
 export function decodeBin(raw: string[]): BinStateResponse {
+  expectWords(raw, 6, 'getBin(uint32)');
   return {
     mergeBinBalance: BigInt(raw[0]),
     tickBalance: BigInt(raw[1]),
     totalSupply: BigInt(raw[2]),
     kind: Number(BigInt(raw[3])),
-    tick: Number(BigInt(raw[4])),
+    tick: wordToInt(raw[4], 32),
     mergeId: Number(BigInt(raw[5])),
   };
 }
@@ -81,8 +126,8 @@ export async function fetchBin(rpc: RpcConfig, poolAddress: string, binId: numbe
 
 export async function fetchTickWithMode(rpc: RpcConfig, poolAddress: string, tick: number): Promise<TickState & { mode: TickMode }> {
   const data = await rpcCall(rpc, poolAddress, 'getTick(int32)', [tick]);
-  const raw = data as unknown as string[];
-  const binIds = [3, 4, 5, 6].map(i => Number(BigInt(raw[i]))).filter(id => id > 0);
+  const tickState = decodeTickWords(data as string[]);
+  const binIds = tickState.binIdsByTick;
 
   const binKinds: number[] = [];
   for (const binId of binIds) {
@@ -91,22 +136,19 @@ export async function fetchTickWithMode(rpc: RpcConfig, poolAddress: string, tic
   }
 
   return {
-    reserveA: BigInt(raw[0]),
-    reserveB: BigInt(raw[1]),
-    totalSupply: BigInt(raw[2]),
-    binIdsByTick: binIds,
+    ...tickState,
     mode: determineTickMode(binKinds),
   };
 }
 
 export async function fetchState(rpc: RpcConfig, poolAddress: string): Promise<State> {
   const data = await rpcCall(rpc, poolAddress, 'getState()', []);
-  return decodeState(data as unknown as StateResponse);
+  return decodeStateWords(data as string[]);
 }
 
 export async function fetchTick(rpc: RpcConfig, poolAddress: string, tick: number): Promise<TickState> {
   const data = await rpcCall(rpc, poolAddress, 'getTick(int32)', [tick]);
-  return decodeTick(data as unknown as TickResponse);
+  return decodeTickWords(data as string[]);
 }
 
 export async function fetchFee(rpc: RpcConfig, poolAddress: string, tokenAIn: boolean): Promise<bigint> {
@@ -426,20 +468,22 @@ export function encodeFunctionCall(
   };
 }
 
-function encodeArg(arg: unknown): string {
+export function encodeArg(arg: unknown): string {
   if (typeof arg === 'boolean') {
     return arg ? '0'.repeat(63) + '1' : '0'.repeat(64);
   }
-  if (typeof arg === 'number' || typeof arg === 'bigint') {
-    return BigInt(arg).toString(16).padStart(64, '0');
+  if ((typeof arg === 'number' && Number.isSafeInteger(arg)) || typeof arg === 'bigint') {
+    const value = BigInt(arg);
+    if (value >= 2n ** 256n || value < -(2n ** 255n)) {
+      throw new Error(`Cannot ABI-encode ${value}: out of 256-bit range`);
+    }
+    // Negative values are encoded as 256-bit two's complement, as the ABI requires.
+    return BigInt.asUintN(256, value).toString(16).padStart(64, '0');
   }
-  if (typeof arg === 'string' && /^0x[0-9a-fA-F]{40}$/.test(arg)) {
+  if (typeof arg === 'string' && /^0x[0-9a-fA-F]{1,64}$/.test(arg)) {
     return arg.slice(2).padStart(64, '0');
   }
-  if (typeof arg === 'string' && /^0x[0-9a-fA-F]+$/.test(arg)) {
-    return arg.slice(2).padStart(64, '0');
-  }
-  return '0'.repeat(64);
+  throw new Error(`Cannot ABI-encode argument ${String(arg)}: expected a boolean, integer, bigint or 0x hex word`);
 }
 
 async function rpcCall(rpc: RpcConfig, to: string, signature: string, args: unknown[]): Promise<unknown> {
@@ -449,7 +493,7 @@ async function rpcCall(rpc: RpcConfig, to: string, signature: string, args: unkn
     jsonrpc: '2.0',
     id: 1,
     method: 'eth_call',
-    params: [call, 'latest'],
+    params: [call, blockParam(rpc.blockTag)],
   };
 
   const response = await fetch(rpc.rpcUrl, {
@@ -461,7 +505,16 @@ async function rpcCall(rpc: RpcConfig, to: string, signature: string, args: unkn
   const json = await response.json() as { result?: string; error?: { message: string } };
   if (!json.result) throw new Error(`RPC error: ${json.error?.message ?? 'unknown'}`);
 
+  if (json.result === '0x') {
+    throw new Error(`Empty result from ${signature} at ${to}: is it the right contract on this chain?`);
+  }
   return decodeResult(json.result, signature);
+}
+
+function blockParam(blockTag: RpcConfig['blockTag']): string {
+  if (blockTag === undefined) return 'latest';
+  if (typeof blockTag === 'string') return blockTag;
+  return '0x' + BigInt(blockTag).toString(16);
 }
 
 function decodeResult(hex: string, _signature: string): unknown {
